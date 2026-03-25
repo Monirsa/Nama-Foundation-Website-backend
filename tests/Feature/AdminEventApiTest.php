@@ -209,6 +209,282 @@ test('admin can update an event', function () {
     ]);
 });
 
+test('admin can update an event with all fields', function () {
+    $event = Event::factory()->create([
+        'title' => 'Original Event',
+        'description' => 'Original description',
+        'short_description' => 'Original short',
+        'location' => 'Original location',
+        'status' => 'draft',
+    ]);
+
+    $updateData = [
+        'title' => 'Updated Event Title',
+        'description' => 'Updated event description',
+        'short_description' => 'Updated short description',
+        'start_date' => now()->addDays(10)->format('Y-m-d H:i:s'),
+        'end_date' => now()->addDays(11)->format('Y-m-d H:i:s'),
+        'location' => 'Updated Location',
+        'status' => 'published',
+    ];
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", $updateData);
+
+    $response->assertStatus(200)
+        ->assertJson([
+            'success' => true,
+            'message' => 'Event updated successfully',
+        ]);
+
+    $this->assertDatabaseHas('events', [
+        'id' => $event->id,
+        'title' => 'Updated Event Title',
+        'location' => 'Updated Location',
+        'status' => 'published',
+    ]);
+});
+
+test('admin can update event with featured image', function () {
+    $event = Event::factory()->create([
+        'title' => 'Event with Image',
+        'featured_image' => 'events/featured/old-image.jpg',
+    ]);
+
+    // Create the old image in storage
+    Storage::disk('s3')->put('events/featured/old-image.jpg', 'fake content');
+
+    $newImage = UploadedFile::fake()->image('new-featured.jpg', 800, 600);
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->post("/api/v1/admin/events/{$event->id}", [
+        '_method' => 'PUT',
+        'title' => $event->title,
+        'description' => $event->description,
+        'start_date' => $event->start_date->format('Y-m-d H:i:s'),
+        'featured_image' => $newImage,
+    ]);
+
+    $response->assertStatus(200);
+
+    $event->refresh();
+    expect($event->featured_image)->not->toBe('events/featured/old-image.jpg');
+    expect($event->featured_image)->toContain('events/featured/');
+    Storage::disk('s3')->assertExists($event->featured_image);
+    // Old image should be deleted
+    Storage::disk('s3')->assertMissing('events/featured/old-image.jpg');
+});
+
+test('admin can update event with galleries replacing existing', function () {
+    $event = Event::factory()->create();
+    
+    // Create existing galleries
+    $existingGallery1 = EventGallery::factory()->create([
+        'event_id' => $event->id,
+        'image_path' => 'events/gallery/old1.jpg',
+        'sort_order' => 0,
+    ]);
+    $existingGallery2 = EventGallery::factory()->create([
+        'event_id' => $event->id,
+        'image_path' => 'events/gallery/old2.jpg',
+        'sort_order' => 1,
+    ]);
+
+    // Create old images in storage
+    Storage::disk('s3')->put('events/gallery/old1.jpg', 'fake content');
+    Storage::disk('s3')->put('events/gallery/old2.jpg', 'fake content');
+
+    $newImage1 = UploadedFile::fake()->image('new-gallery1.jpg');
+    $newImage2 = UploadedFile::fake()->image('new-gallery2.jpg');
+    $newImage3 = UploadedFile::fake()->image('new-gallery3.jpg');
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->post("/api/v1/admin/events/{$event->id}", [
+        '_method' => 'PUT',
+        'title' => $event->title,
+        'description' => $event->description,
+        'start_date' => $event->start_date->format('Y-m-d H:i:s'),
+        'galleries' => [
+            ['image' => $newImage1, 'alt_text' => 'New Image 1'],
+            ['image' => $newImage2, 'alt_text' => 'New Image 2'],
+            ['image' => $newImage3, 'alt_text' => 'New Image 3'],
+        ],
+    ]);
+
+    $response->assertStatus(200);
+
+    $event->refresh();
+    // Old galleries should be deleted
+    expect($event->galleries)->toHaveCount(3);
+    expect($event->galleries->pluck('alt_text')->toArray())->toBe(['New Image 1', 'New Image 2', 'New Image 3']);
+    
+    // Old images should be deleted
+    Storage::disk('s3')->assertMissing('events/gallery/old1.jpg');
+    Storage::disk('s3')->assertMissing('events/gallery/old2.jpg');
+    
+    // New images should exist
+    foreach ($event->galleries as $gallery) {
+        Storage::disk('s3')->assertExists($gallery->image_path);
+    }
+});
+
+test('admin can update event without affecting existing galleries', function () {
+    $event = Event::factory()->create();
+    
+    // Create existing galleries
+    $existingGallery = EventGallery::factory()->create([
+        'event_id' => $event->id,
+        'image_path' => 'events/gallery/existing.jpg',
+        'alt_text' => 'Existing Gallery',
+        'sort_order' => 0,
+    ]);
+
+    Storage::disk('s3')->put('events/gallery/existing.jpg', 'fake content');
+
+    // Update event without sending galleries
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", [
+        'title' => 'Updated Title',
+        'description' => 'Updated description',
+        'start_date' => $event->start_date->format('Y-m-d H:i:s'),
+    ]);
+
+    $response->assertStatus(200);
+
+    $event->refresh();
+    // Existing galleries should be preserved
+    expect($event->galleries)->toHaveCount(1);
+    expect($event->galleries->first()->alt_text)->toBe('Existing Gallery');
+    Storage::disk('s3')->assertExists('events/gallery/existing.jpg');
+});
+
+test('admin can partially update an event', function () {
+    $event = Event::factory()->create([
+        'title' => 'Original Title',
+        'description' => 'Original description',
+        'location' => 'Original Location',
+        'status' => 'draft',
+    ]);
+
+    // Only update title and status
+    $updateData = [
+        'title' => 'Partially Updated Title',
+        'status' => 'published',
+    ];
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", $updateData);
+
+    $response->assertStatus(200);
+
+    $event->refresh();
+    expect($event->title)->toBe('Partially Updated Title');
+    expect($event->status)->toBe('published');
+    // Other fields should remain unchanged
+    expect($event->description)->toBe('Original description');
+    expect($event->location)->toBe('Original Location');
+});
+
+test('admin can update event with date format YYYY-MM-DD HH:MM:SS', function () {
+    $event = Event::factory()->create([
+        'start_date' => now()->addDays(5),
+        'end_date' => now()->addDays(6),
+    ]);
+
+    $newStartDate = now()->addDays(15)->format('Y-m-d H:i:s');
+    $newEndDate = now()->addDays(16)->format('Y-m-d H:i:s');
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", [
+        'title' => $event->title,
+        'description' => $event->description,
+        'start_date' => $newStartDate,
+        'end_date' => $newEndDate,
+    ]);
+
+    $response->assertStatus(200);
+
+    $event->refresh();
+    expect($event->start_date->format('Y-m-d H:i:s'))->toBe($newStartDate);
+    expect($event->end_date->format('Y-m-d H:i:s'))->toBe($newEndDate);
+});
+
+test('admin can update event using POST with _method PUT', function () {
+    $event = Event::factory()->create([
+        'title' => 'Original Title',
+    ]);
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->postJson("/api/v1/admin/events/{$event->id}", [
+        '_method' => 'PUT',
+        'title' => 'Updated via POST',
+        'description' => $event->description,
+        'start_date' => $event->start_date->format('Y-m-d H:i:s'),
+    ]);
+
+    $response->assertStatus(200)
+        ->assertJson([
+            'success' => true,
+            'message' => 'Event updated successfully',
+        ]);
+
+    $this->assertDatabaseHas('events', [
+        'id' => $event->id,
+        'title' => 'Updated via POST',
+    ]);
+});
+
+test('admin cannot update event with invalid end date', function () {
+    $event = Event::factory()->create([
+        'start_date' => now()->addDays(10),
+        'end_date' => now()->addDays(11),
+    ]);
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", [
+        'title' => $event->title,
+        'description' => $event->description,
+        'start_date' => now()->addDays(10)->format('Y-m-d H:i:s'),
+        'end_date' => now()->addDays(5)->format('Y-m-d H:i:s'), // Before start date
+    ]);
+
+    $response->assertStatus(422)
+        ->assertJsonValidationErrors(['end_date']);
+});
+
+test('admin cannot update event with invalid status', function () {
+    $event = Event::factory()->create();
+
+    $response = $this->withHeaders([
+        'Authorization' => 'Bearer ' . $this->token,
+        'Accept' => 'application/json',
+    ])->putJson("/api/v1/admin/events/{$event->id}", [
+        'title' => $event->title,
+        'description' => $event->description,
+        'start_date' => $event->start_date->format('Y-m-d H:i:s'),
+        'status' => 'invalid_status',
+    ]);
+
+    $response->assertStatus(422)
+        ->assertJsonValidationErrors(['status']);
+});
+
 test('admin can delete an event', function () {
     $event = Event::factory()->create();
 

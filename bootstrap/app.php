@@ -20,7 +20,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => \App\Http\Middleware\AdminMiddleware::class,
             'auth.simple' => \App\Http\Middleware\SimpleAuthMiddleware::class,
             'cors' => \App\Http\Middleware\CorsMiddleware::class,
+            'query.log' => \App\Http\Middleware\QueryLogMiddleware::class,
         ]);
+
+        // Uncomment the line below to enable query logging for all API routes
+        // $middleware->api(prepend: [\App\Http\Middleware\QueryLogMiddleware::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

@@ -15,6 +15,7 @@ class Journal extends Model
         'excerpt',
         'publication_date',
         'category',
+        'resource_type', // ✅ NEW
         'description',
         'journal_pdf',
         'cover_image',
@@ -28,6 +29,12 @@ class Journal extends Model
         'published_at' => 'datetime',
         'metadata' => 'array',
     ];
+
+    /*
+    |--------------------------------------------------------------------------
+    | Scopes
+    |--------------------------------------------------------------------------
+    */
 
     public function scopePublished($query)
     {
@@ -44,8 +51,28 @@ class Journal extends Model
         return $query->orderBy('published_at', 'desc');
     }
 
+    // ✅ NEW: filter by type
+    public function scopeType($query, $type)
+    {
+        return $query->where('resource_type', $type);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Accessors
+    |--------------------------------------------------------------------------
+    */
+
     public function getIsPublishedAttribute()
     {
         return $this->status === 'published';
+    }
+
+    // ✅ Optional: nice label (for frontend/admin if needed)
+    public function getResourceTypeLabelAttribute()
+    {
+        return $this->resource_type === 'impact_report'
+            ? 'Impact Report'
+            : 'NAMA Insight';
     }
 }

@@ -16,13 +16,13 @@ return new class extends Migration
             $table->datetime('start_date');
             $table->datetime('end_date')->nullable();
             $table->string('location')->nullable();
-            $table->string('status')->default('draft'); // draft, published, cancelled
+            $table->string('status', 191)->default('draft'); // draft, published, cancelled
             $table->string('featured_image')->nullable();
             $table->json('metadata')->nullable(); // for additional fields
             $table->timestamps();
 
-            $table->index(['status', 'start_date']);
-            $table->index('start_date');
+            $table->index('status');
+$table->index('start_date');
         });
     }
 

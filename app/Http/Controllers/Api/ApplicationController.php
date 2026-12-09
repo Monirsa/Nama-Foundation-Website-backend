@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 
@@ -46,12 +47,9 @@ class ApplicationController extends Controller
             $this->addResumeUrl($application);
         });
 
-        $queries = DB::getQueryLog();
-        $queryCount = count($queries);
-
         Log::info("ApplicationController@index - Database Queries", [
-            'count' => $queryCount,
-            'queries' => $queries,
+            'count' => count(DB::getQueryLog()),
+            'queries' => DB::getQueryLog(),
             'url' => $request->fullUrl(),
         ]);
 
@@ -160,6 +158,34 @@ class ApplicationController extends Controller
         $application = Application::create($data);
 
         $this->addResumeUrl($application);
+
+        try {
+            Mail::raw(
+                "New Volunteer / Intern Application received:\n\n" .
+                "Name: {$application->first_name} {$application->last_name}\n" .
+                "Email: {$application->email}\n" .
+                "Phone: {$application->phone}\n" .
+                "Application Type: {$application->application_type}\n" .
+                "Nationality: {$application->nationality}\n" .
+                "Country: {$application->country}\n" .
+                "Education Level: {$application->education_level}\n" .
+                "Program / Major: {$application->program_major}\n\n" .
+                "Available Days: " . implode(', ', (array) $application->available_days) . "\n" .
+                "Available Times: " . implode(', ', (array) $application->available_times) . "\n" .
+                "Interests: " . implode(', ', (array) $application->interests) . "\n\n" .
+                "Skills / Experience:\n{$application->skills_experience}\n\n" .
+                "Motivation:\n{$application->motivation}\n\n" .
+                "Resume URL: {$application->resume_url}\n\n" .
+                "Submitted at: {$application->created_at}",
+                function ($message) use ($application) {
+                    $message->to('info@namafoundation.org')
+                        ->replyTo($application->email, $application->first_name . ' ' . $application->last_name)
+                        ->subject('New ' . ucfirst($application->application_type) . ' Application - NAMA Foundation');
+                }
+            );
+        } catch (\Exception $e) {
+            Log::error('Application email failed: ' . $e->getMessage());
+        }
 
         return response()->json([
             'success' => true,

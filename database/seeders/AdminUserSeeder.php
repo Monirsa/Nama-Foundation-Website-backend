@@ -14,18 +14,18 @@ class AdminUserSeeder extends Seeder
         User::updateOrCreate(
             ['email' => 'admin@foundation.com'],
             [
-                'name' => 'Admin User',
-                'password' => Hash::make('password'),
+                'name' => 'Admin',
+                'password' => Hash::make('passw0rdnama'),
                 'is_admin' => true,
             ]
         );
 
         // Create test admin user
         User::updateOrCreate(
-            ['email' => 'test@namafoundation.org'],
+            ['email' => 'admin@namafoundation.org'],
             [
-                'name' => 'Test Admin',
-                'password' => Hash::make('password'),
+                'name' => 'Nama Admin',
+                'password' => Hash::make('passw0rdnama'),
                 'is_admin' => true,
             ]
         );

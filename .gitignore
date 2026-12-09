@@ -22,3 +22,8 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+error_log
+public/error_log
+public/.user.ini
+public/php.ini

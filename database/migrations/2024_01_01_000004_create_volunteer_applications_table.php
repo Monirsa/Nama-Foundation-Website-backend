@@ -14,9 +14,9 @@ return new class extends Migration
             $table->string('last_name');
             $table->string('email');
             $table->string('phone')->nullable();
-            $table->string('application_type'); // volunteer, intern
+            $table->string('application_type', 50); // volunteer, intern
             $table->text('message');
-            $table->string('status')->default('pending'); // pending, approved, rejected
+            $table->string('status', 50)->default('pending'); // pending, approved, rejected
             $table->string('resume_path')->nullable();
             $table->json('additional_info')->nullable();
             $table->text('admin_notes')->nullable();

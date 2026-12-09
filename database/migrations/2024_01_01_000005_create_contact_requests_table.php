@@ -14,7 +14,7 @@ return new class extends Migration
             $table->string('email');
             $table->string('subject');
             $table->text('message');
-            $table->string('status')->default('new'); // new, replied, closed
+            $table->string('status', 50)->default('new'); // new, replied, closed
             $table->text('admin_reply')->nullable();
             $table->datetime('replied_at')->nullable();
             $table->json('metadata')->nullable();

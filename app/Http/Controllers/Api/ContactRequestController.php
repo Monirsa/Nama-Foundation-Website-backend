@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
 
 class ContactRequestController extends Controller
 {
@@ -15,12 +16,10 @@ class ContactRequestController extends Controller
     {
         $query = ContactRequest::query();
 
-        // Filter by status
         if ($request->has('status')) {
             $query->where('status', $request->status);
         }
 
-        // Search
         if ($request->has('search')) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -30,7 +29,6 @@ class ContactRequestController extends Controller
             });
         }
 
-        // Sort
         $sortBy = $request->get('sort_by', 'created_at');
         $sortOrder = $request->get('sort_order', 'desc');
         $query->orderBy($sortBy, $sortOrder);
@@ -69,10 +67,25 @@ class ContactRequestController extends Controller
             ], 422);
         }
 
-        $contactRequest = ContactRequest::create($request->all());
+        $contactRequest = ContactRequest::create($validator->validated());
 
-        // Send notification email to admin (optional)
-        // Mail::to(config('mail.admin_email'))->send(new ContactRequestNotification($contactRequest));
+        try {
+            Mail::raw(
+                "New contact request received:\n\n" .
+                "Name: {$contactRequest->name}\n" .
+                "Email: {$contactRequest->email}\n" .
+                "Subject: {$contactRequest->subject}\n\n" .
+                "Message:\n{$contactRequest->message}\n\n" .
+                "Submitted at: {$contactRequest->created_at}",
+                function ($message) use ($contactRequest) {
+                    $message->to('info@namafoundation.org')
+                        ->replyTo($contactRequest->email, $contactRequest->name)
+                        ->subject('New Contact Request - NAMA Foundation');
+                }
+            );
+        } catch (\Exception $e) {
+            Log::error('Contact request email failed: ' . $e->getMessage());
+        }
 
         return response()->json([
             'success' => true,
@@ -98,17 +111,11 @@ class ContactRequestController extends Controller
 
         $data = $request->only(['status', 'admin_reply']);
 
-        // Set replied_at if status is replied
         if ($data['status'] === 'replied' && !$contactRequest->replied_at) {
             $data['replied_at'] = now();
         }
 
         $contactRequest->update($data);
-
-        // Send reply email to user (optional)
-        if ($data['status'] === 'replied' && $data['admin_reply']) {
-            // Mail::to($contactRequest->email)->send(new ContactRequestReply($contactRequest));
-        }
 
         return response()->json([
             'success' => true,
@@ -146,9 +153,6 @@ class ContactRequestController extends Controller
             'admin_reply' => $request->admin_reply,
             'replied_at' => now(),
         ]);
-
-        // Send reply email to user (optional)
-        // Mail::to($contactRequest->email)->send(new ContactRequestReply($contactRequest));
 
         return response()->json([
             'success' => true,

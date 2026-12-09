@@ -15,7 +15,7 @@ return new class extends Migration
             $table->text('excerpt')->nullable();
             $table->string('author');
             $table->string('featured_image')->nullable();
-            $table->string('status')->default('draft'); // draft, published
+            $table->string('status', 191)->default('draft'); // draft, published
             $table->datetime('published_at')->nullable();
             $table->json('metadata')->nullable();
             $table->timestamps();

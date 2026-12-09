@@ -14,6 +14,8 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class EventController extends Controller
 {
+    private const MAX_IMAGE_SIZE = 102400; // 100MB in KB
+
     private function getAuthenticatedUser(Request $request)
     {
         $authHeader = $request->header('Authorization');
@@ -201,9 +203,11 @@ class EventController extends Controller
             'end_date' => 'nullable|date|after:start_date',
             'location' => 'nullable|string|max:255',
             'status' => 'nullable|in:draft,published,cancelled',
-            'featured_image' => 'nullable|image|max:2048',
+
+            // 100MB image limit
+            'featured_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:' . self::MAX_IMAGE_SIZE,
             'galleries' => 'nullable|array',
-            'galleries.*.image' => 'required|image|max:2048',
+            'galleries.*.image' => 'required|image|mimes:jpeg,png,jpg,webp|max:' . self::MAX_IMAGE_SIZE,
             'galleries.*.alt_text' => 'nullable|string|max:255',
         ]);
 
@@ -251,139 +255,156 @@ class EventController extends Controller
         ], 201);
     }
 
-    public function update(Request $request, Event $event): JsonResponse
-    {
-        $validator = Validator::make($request->all(), [
-            'title' => 'sometimes|required|string|max:255',
-            'description' => 'sometimes|required|string',
-            'short_description' => 'nullable|string|max:500',
-            'start_date' => 'sometimes|required|date',
-            'end_date' => 'nullable|date|after:start_date',
-            'location' => 'nullable|string|max:255',
-            'status' => 'nullable|in:draft,published,cancelled',
-            'featured_image' => 'nullable|image|max:2048',
-            'galleries' => 'nullable|array',
-            'galleries.*.image' => 'required|image|max:2048',
-            'galleries.*.alt_text' => 'nullable|string|max:255',
-        ]);
+   public function update(Request $request, Event $event): JsonResponse
+{
+    $validator = Validator::make($request->all(), [
+        'title' => 'sometimes|required|string|max:255',
+        'description' => 'sometimes|required|string',
+        'short_description' => 'nullable|string|max:500',
+        'start_date' => 'sometimes|required|date',
+        'end_date' => 'nullable|date|after:start_date',
+        'location' => 'nullable|string|max:255',
+        'status' => 'nullable|in:draft,published,cancelled',
+        'upcoming' => 'nullable',
 
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
-        }
+        // 100MB image limit
+        'featured_image' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:' . self::MAX_IMAGE_SIZE,
+        'galleries' => 'nullable|array',
+        'galleries.*.image' => 'required|image|mimes:jpeg,png,jpg,webp|max:' . self::MAX_IMAGE_SIZE,
+        'galleries.*.alt_text' => 'nullable|string|max:255',
+    ]);
 
-        $data = [];
-
-        $updateableFields = [
-            'title',
-            'description',
-            'short_description',
-            'start_date',
-            'end_date',
-            'location',
-            'status',
-            'metadata',
-        ];
-
-        $contentType = $request->header('Content-Type', '');
-        $isMultipart = str_contains($contentType, 'multipart/form-data');
-
-        if ($isMultipart && in_array($request->method(), ['PUT', 'PATCH'], true)) {
-            $rawContent = file_get_contents('php://input');
-            $boundary = null;
-
-            if (preg_match('/boundary=(.+)$/i', $contentType, $matches)) {
-                $boundary = trim($matches[1], '"');
-            }
-
-            $formData = [];
-
-            if ($boundary && !empty($rawContent)) {
-                $parts = explode('--' . $boundary, $rawContent);
-
-                foreach ($parts as $part) {
-                    $part = trim($part);
-                    if (empty($part) || $part === '--') {
-                        continue;
-                    }
-
-                    if (preg_match('/name="([^"]+)"\s*\r?\n\r?\n(.*?)(?=\r?\n--|$)/s', $part, $matches)) {
-                        $fieldName = $matches[1];
-                        $fieldValue = trim($matches[2]);
-
-                        if (in_array($fieldName, $updateableFields, true)) {
-                            $formData[$fieldName] = $fieldValue;
-                        }
-                    }
-                }
-            }
-
-            foreach ($updateableFields as $field) {
-                if (array_key_exists($field, $formData) && $formData[$field] !== '') {
-                    $data[$field] = $formData[$field];
-                }
-            }
-        } else {
-            $allRequestData = array_merge(
-                $request->all(),
-                $request->request->all(),
-                $request->input()
-            );
-
-            foreach ($updateableFields as $field) {
-                if (array_key_exists($field, $allRequestData) && $allRequestData[$field] !== null) {
-                    $data[$field] = $allRequestData[$field];
-                }
-            }
-        }
-
-        if ($request->hasFile('featured_image')) {
-            if ($event->featured_image) {
-                Storage::disk('public')->delete($event->featured_image);
-            }
-
-            $data['featured_image'] = $request->file('featured_image')->store('events/featured', 'public');
-        }
-
-        if (!empty($data)) {
-            $event->update($data);
-            $event->refresh();
-        }
-
-        $this->clearEventCache($event);
-
-        if ($request->has('galleries') && is_array($request->galleries)) {
-            foreach ($event->galleries as $gallery) {
-                Storage::disk('public')->delete($gallery->image_path);
-                $gallery->delete();
-            }
-
-            foreach ($request->galleries as $index => $gallery) {
-                if (isset($gallery['image']) && $gallery['image']) {
-                    $imagePath = $gallery['image']->store('events/gallery', 'public');
-
-                    EventGallery::create([
-                        'event_id' => $event->id,
-                        'image_path' => $imagePath,
-                        'alt_text' => $gallery['alt_text'] ?? null,
-                        'sort_order' => $index,
-                    ]);
-                }
-            }
-        }
-
-        $event->load('galleries');
-        $this->addImageUrls($event);
-
+    if ($validator->fails()) {
         return response()->json([
-            'success' => true,
-            'message' => 'Event updated successfully',
-            'data' => $event,
-        ]);
+            'success' => false,
+            'message' => 'Validation failed',
+            'errors' => $validator->errors(),
+        ], 422);
     }
+
+    $data = [];
+
+    $updateableFields = [
+        'title',
+        'description',
+        'short_description',
+        'start_date',
+        'end_date',
+        'location',
+        'status',
+        'upcoming',
+        'metadata',
+    ];
+
+    $contentType = $request->header('Content-Type', '');
+    $isMultipart = str_contains($contentType, 'multipart/form-data');
+
+    if ($isMultipart && in_array($request->method(), ['PUT', 'PATCH'], true)) {
+        $rawContent = file_get_contents('php://input');
+        $boundary = null;
+
+        if (preg_match('/boundary=(.+)$/i', $contentType, $matches)) {
+            $boundary = trim($matches[1], '"');
+        }
+
+        $formData = [];
+
+        if ($boundary && !empty($rawContent)) {
+            $parts = explode('--' . $boundary, $rawContent);
+
+            foreach ($parts as $part) {
+                $part = trim($part);
+
+                if (empty($part) || $part === '--') {
+                    continue;
+                }
+
+                if (preg_match('/name="([^"]+)"\s*\r?\n\r?\n(.*?)(?=\r?\n--|$)/s', $part, $matches)) {
+                    $fieldName = $matches[1];
+                    $fieldValue = trim($matches[2]);
+
+                    if (in_array($fieldName, $updateableFields, true)) {
+                        $formData[$fieldName] = $fieldValue;
+                    }
+                }
+            }
+        }
+
+        foreach ($updateableFields as $field) {
+            if (array_key_exists($field, $formData)) {
+                $data[$field] = $formData[$field];
+            }
+        }
+    } else {
+        $allRequestData = array_merge(
+            $request->all(),
+            $request->request->all(),
+            $request->input()
+        );
+
+        foreach ($updateableFields as $field) {
+            if (array_key_exists($field, $allRequestData)) {
+                $data[$field] = $allRequestData[$field];
+            }
+        }
+    }
+
+    if (array_key_exists('short_description', $data)) {
+        $data['short_description'] = $data['short_description'] ?? '';
+    }
+
+    if (array_key_exists('location', $data)) {
+        $data['location'] = $data['location'] ?? '';
+    }
+
+    if (array_key_exists('upcoming', $data)) {
+        $data['upcoming'] = filter_var($data['upcoming'], FILTER_VALIDATE_BOOLEAN);
+    }
+
+    if ($request->hasFile('featured_image')) {
+        if ($event->featured_image) {
+            Storage::disk('public')->delete($event->featured_image);
+        }
+
+        $data['featured_image'] = $request->file('featured_image')->store('events/featured', 'public');
+    }
+
+    if (!empty($data)) {
+        $event->update($data);
+        $event->refresh();
+    }
+
+    $this->clearEventCache($event);
+
+    if ($request->has('galleries') && is_array($request->galleries)) {
+        foreach ($event->galleries as $gallery) {
+            Storage::disk('public')->delete($gallery->image_path);
+            $gallery->delete();
+        }
+
+        foreach ($request->galleries as $index => $gallery) {
+            if (isset($gallery['image']) && $gallery['image']) {
+                $imagePath = $gallery['image']->store('events/gallery', 'public');
+
+                EventGallery::create([
+                    'event_id' => $event->id,
+                    'image_path' => $imagePath,
+                    'alt_text' => $gallery['alt_text'] ?? null,
+                    'sort_order' => $index,
+                ]);
+            }
+        }
+    }
+
+    $event->load('galleries');
+    $this->addImageUrls($event);
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Event updated successfully',
+        'data' => $event,
+    ]);
+}
 
     public function destroy(Event $event): JsonResponse
     {
@@ -424,7 +445,8 @@ class EventController extends Controller
     public function addGallery(Request $request, Event $event): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'image' => 'required|image|max:2048',
+            // 100MB image limit
+            'image' => 'required|image|mimes:jpeg,png,jpg,webp|max:' . self::MAX_IMAGE_SIZE,
             'alt_text' => 'nullable|string|max:255',
         ]);
 
